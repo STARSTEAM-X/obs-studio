@@ -1,7 +1,14 @@
 if(SSX_CLOUD_URL)
   find_package(nlohmann_json 3.11 REQUIRED)
 
-  target_sources(obs-studio PRIVATE cloud-sync/CloudSyncCore.cpp cloud-sync/CloudSyncCore.hpp)
+  target_sources(
+    obs-studio
+    PRIVATE
+      cloud-sync/CloudSyncClient.cpp
+      cloud-sync/CloudSyncClient.hpp
+      cloud-sync/CloudSyncCore.cpp
+      cloud-sync/CloudSyncCore.hpp
+  )
   target_compile_definitions(obs-studio PRIVATE SSX_CLOUD_URL="${SSX_CLOUD_URL}")
   target_link_libraries(obs-studio PRIVATE nlohmann_json::nlohmann_json)
   if(OS_WINDOWS)
