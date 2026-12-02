@@ -131,5 +131,7 @@ std::filesystem::path AppConfigDir();
 QString StatusError(int status);
 QString FormatDate(const nlohmann::json &isoString);
 QString FormatMachine(const nlohmann::json &machineName);
+// This install has never backed up or restored, but the cloud already holds a backup (likely a new machine).
+bool IsFreshInstall(const nlohmann::json &me);
 
 } // namespace SsxCloud

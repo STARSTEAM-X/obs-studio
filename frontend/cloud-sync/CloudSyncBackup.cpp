@@ -79,6 +79,9 @@ void UI::StartBackup()
 	job->userIni = App()->userConfigLocation / fs::u8path("obs-studio/user.ini");
 
 	GetMe([this](const json &me) {
+		if (closing && IsFreshInstall(me)) {
+			return Finish(); // never auto-push a fresh install's empty config over the real backup
+		}
 		const QString thisMachine = QSysInfo::machineHostName();
 		const bool hasRestored = config_get_bool(App()->GetUserConfig(), "SSXCloud", "HasRestored");
 		const json &backups = Field(me, "backups");

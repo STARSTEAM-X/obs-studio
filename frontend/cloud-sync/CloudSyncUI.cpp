@@ -109,6 +109,15 @@ QString FormatMachine(const json &machineName)
 				       : QTStr("SSXCloud.UnknownMachine");
 }
 
+bool IsFreshInstall(const json &me)
+{
+	config_t *cfg = App()->GetUserConfig();
+	const char *last = config_get_string(cfg, "SSXCloud", "LastBundleSha");
+	const json &backups = Field(me, "backups");
+	return !config_get_bool(cfg, "SSXCloud", "HasRestored") && !(last && *last) && backups.is_array() &&
+	       !backups.empty();
+}
+
 UI::UI(OBSBasic *main_, QMenu *toolsMenu) : QObject(main_), main(main_)
 {
 	menu = new QMenu(QTStr("SSXCloud.Menu"), toolsMenu);
@@ -151,6 +160,12 @@ UI::UI(OBSBasic *main_, QMenu *toolsMenu) : QObject(main_), main(main_)
 		discordName = name;
 		UpdateMenu();
 		RefreshMe();
+		// New machine: go straight to the restore picker (its Cancel means "not now").
+		client.Get("/me", [this](int status, json me) {
+			if (status == 200 && !job && IsFreshInstall(me)) {
+				StartRestore();
+			}
+		});
 	});
 	connect(&client, &Client::signedOut, this, [this]() {
 		discordName.clear();
