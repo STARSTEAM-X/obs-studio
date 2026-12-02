@@ -103,7 +103,7 @@ bool Client::IsSignedIn() const
 
 void Client::SignOut()
 {
-	StopSignIn();
+	Cancel(); // aborted refresh/exchange replies must not write tokens back
 	ClearTokens();
 }
 
@@ -141,38 +141,44 @@ QNetworkReply *Client::Send(const QByteArray &verb, const QString &path, const n
 	return nam.sendCustomRequest(req, verb, data);
 }
 
-void Client::Refresh(std::function<void(bool)> cb)
+void Client::Refresh(std::function<void(int)> cb)
 {
 	refreshWaiters.push_back(std::move(cb));
 	if (refreshing) // refresh tokens rotate: never run two at once
 		return;
 	refreshing = true;
 
-	auto finish = [this](bool ok) {
+	// 200 = refreshed, 401 = session rejected (tokens cleared), 0 = network failure/cancelled (tokens kept)
+	auto finish = [this](int result) {
 		refreshing = false;
 		auto waiters = std::move(refreshWaiters);
 		refreshWaiters.clear();
 		for (auto &w : waiters)
-			w(ok);
+			w(result);
 	};
 
 	std::string refresh = GetStr("Refresh");
 	if (refresh.empty()) {
 		// Defer so callers never see a synchronous callback.
-		QTimer::singleShot(0, this, [finish]() { finish(false); });
+		QTimer::singleShot(0, this, [finish]() { finish(401); });
 		return;
 	}
 
 	QNetworkReply *reply = Send("POST", "/auth/refresh", {{"refresh", refresh}}, false);
 	Watch(reply, [this, reply, finish]() {
 		int status = StatusOf(reply);
-		bool ok = status == 200 && StoreTokens(BodyOf(reply));
+		if (status == 200 && StoreTokens(BodyOf(reply))) {
+			finish(200);
+			return;
+		}
 		// Only a server rejection ends the session; a network blip keeps the tokens.
-		if (!ok && (status == 400 || status == 401 || status == 403)) {
+		if (status == 400 || status == 401 || status == 403) {
 			ClearTokens();
 			emit signedOut();
+			finish(401);
+			return;
 		}
-		finish(ok);
+		finish(0);
 	});
 }
 
@@ -185,11 +191,11 @@ void Client::Api(const QByteArray &verb, const QString &path, const nlohmann::js
 
 	if ((int64_t)config_get_int(App()->GetUserConfig(), kSection, "AccessExpires") - (int64_t)time(nullptr) <
 	    kRefreshMarginSec) {
-		Refresh([this, verb, path, body, cb](bool ok) {
-			if (ok)
+		Refresh([this, verb, path, body, cb](int result) {
+			if (result == 200)
 				ApiSend(verb, path, body, cb, false);
 			else
-				cb(401, nlohmann::json());
+				cb(result, nlohmann::json());
 		});
 		return;
 	}
@@ -202,11 +208,11 @@ void Client::ApiSend(const QByteArray &verb, const QString &path, const nlohmann
 	Watch(reply, [this, reply, verb, path, body, cb, retried]() {
 		int status = StatusOf(reply);
 		if (status == 401 && !retried) {
-			Refresh([this, verb, path, body, cb](bool ok) {
-				if (ok)
+			Refresh([this, verb, path, body, cb](int result) {
+				if (result == 200)
 					ApiSend(verb, path, body, cb, true);
 				else
-					cb(401, nlohmann::json());
+					cb(result, nlohmann::json());
 			});
 			return;
 		}
@@ -239,6 +245,11 @@ void Client::SignIn(QWidget *)
 	const QString state = QString::fromLatin1(raw.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
 
 	listener = new AuthListener(this);
+	if (listener->GetPort() == 0) {
+		StopSignIn();
+		emit error(QStringLiteral("Could not start the local sign-in listener"));
+		return;
+	}
 	listener->SetState(state);
 	connect(listener, &AuthListener::ok, this, [this](const QString &code) {
 		StopSignIn();
@@ -262,6 +273,8 @@ void Client::Exchange(const QString &code)
 {
 	QNetworkReply *reply = Send("POST", "/auth/exchange", {{"code", code.toStdString()}}, false);
 	Watch(reply, [this, reply]() {
+		if (reply->error() == QNetworkReply::OperationCanceledError)
+			return;
 		int status = StatusOf(reply);
 		if (status == 403) {
 			emit error(QStringLiteral("This account is not allowed to use SSX Cloud"));
@@ -345,8 +358,11 @@ void Client::DownloadFile(const QUrl &presigned, const std::filesystem::path &de
 			err = *writeError;
 		else if (reply->error() != QNetworkReply::NoError)
 			err = Describe(reply);
-		else
-			f->write(reply->readAll()); // anything left after the last readyRead
+		else {
+			const QByteArray rest = reply->readAll(); // anything left after the last readyRead
+			if (f->write(rest) != rest.size() || !f->flush())
+				err = f->errorString();
+		}
 
 		f->close();
 		if (err.isEmpty()) {

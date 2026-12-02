@@ -36,7 +36,8 @@ public:
 	bool IsSignedIn() const;
 	void SignOut();
 
-	// status 0 = network error/cancelled; 401 = not signed in or session no longer valid.
+	// status 0 = network error/cancelled (tokens kept); 401 = not signed in, or the server rejected the session
+	// (tokens cleared, signedOut() emitted).
 	void Get(const QString &path, JsonCb cb);
 	void Post(const QString &path, const nlohmann::json &body, JsonCb cb);
 	void Put(const QString &path, const nlohmann::json &body, JsonCb cb);
@@ -57,13 +58,13 @@ private:
 	QPointer<AuthListener> listener;
 	QTimer signInTimer;
 	bool refreshing = false;
-	std::vector<std::function<void(bool)>> refreshWaiters;
+	std::vector<std::function<void(int)>> refreshWaiters;
 
 	QNetworkReply *Send(const QByteArray &verb, const QString &path, const nlohmann::json &body, bool bearer);
 	void Watch(QNetworkReply *reply, std::function<void()> onFinished);
 	void Api(const QByteArray &verb, const QString &path, const nlohmann::json &body, JsonCb cb);
 	void ApiSend(const QByteArray &verb, const QString &path, const nlohmann::json &body, JsonCb cb, bool retried);
-	void Refresh(std::function<void(bool)> cb);
+	void Refresh(std::function<void(int)> cb);
 	void StopSignIn();
 	void Exchange(const QString &code);
 };
