@@ -17,6 +17,8 @@ struct ConfigFile {
 };
 
 std::vector<std::filesystem::path> FindMediaPaths(const nlohmann::json &sceneCollection);
+// Absolute local path strings (same places and URL/data: exclusions as FindMediaPaths) that do not exist.
+std::vector<std::string> FindMissingMediaPaths(const nlohmann::json &sceneCollection);
 size_t RewriteMediaPaths(nlohmann::json &sceneCollection, const std::map<std::string, std::string> &oldToNew);
 
 std::vector<ConfigFile> CollectConfigFiles(const std::filesystem::path &appConfigDir,

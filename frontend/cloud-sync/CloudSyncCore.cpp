@@ -30,17 +30,21 @@ std::string ToU8(const fs::path &p)
 	return std::string(s.begin(), s.end());
 }
 
-bool IsExistingAbsoluteFile(const std::string &s)
+bool IsLocalAbsolute(const std::string &s)
 {
 	if (s.empty() || s.rfind("http://", 0) == 0 || s.rfind("https://", 0) == 0 || s.rfind("data:", 0) == 0)
 		return false;
 	try {
-		fs::path p = fs::u8path(s);
-		std::error_code ec;
-		return p.is_absolute() && fs::is_regular_file(p, ec);
+		return fs::u8path(s).is_absolute();
 	} catch (...) {
 		return false;
 	}
+}
+
+bool IsExistingAbsoluteFile(const std::string &s)
+{
+	std::error_code ec;
+	return IsLocalAbsolute(s) && fs::is_regular_file(fs::u8path(s), ec);
 }
 
 // Calls fn(string&) for every string anywhere under sources[*].settings and sources[*].filters[*].settings.
@@ -138,6 +142,18 @@ std::vector<fs::path> FindMediaPaths(const json &sceneCollection)
 	ForEachSettingsString(sceneCollection, [&](const std::string &s) {
 		if (IsExistingAbsoluteFile(s) && seen.insert(s).second)
 			result.push_back(fs::u8path(s));
+	});
+	return result;
+}
+
+std::vector<std::string> FindMissingMediaPaths(const json &sceneCollection)
+{
+	std::vector<std::string> result;
+	std::set<std::string> seen;
+	ForEachSettingsString(sceneCollection, [&](const std::string &s) {
+		std::error_code ec;
+		if (IsLocalAbsolute(s) && !fs::exists(fs::u8path(s), ec) && seen.insert(s).second)
+			result.push_back(s);
 	});
 	return result;
 }

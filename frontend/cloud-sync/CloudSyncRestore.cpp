@@ -238,13 +238,6 @@ void UI::RestoreFetch(int slot)
 			}
 		}
 
-		// shortcut: copies the token keys Client stores; extend if Client ever stores more.
-		for (const char *key : {"Access", "Refresh", "AccessExpires"}) {
-			const char *v = config_get_string(App()->GetUserConfig(), "SSXCloud", key);
-			if (v && *v) {
-				j->ssxSection += std::string(key) + "=" + v + "\n";
-			}
-		}
 		RestoreCheckCache();
 	});
 }
@@ -291,27 +284,11 @@ void UI::RestoreCheckCache()
 				return RestoreStage();
 			}
 
-			auto shas = std::make_shared<json>(json::array());
-			for (size_t i : j->pending) {
-				shas->push_back(j->media[i].sha256);
-			}
-			PostChunks("/media/download-urls", "sha256s", shas, 0, std::make_shared<json>(json::object()),
-				   [this, j](int status, json reply) {
-					   if (j != job) {
-						   return;
-					   }
-					   if (j->cancelled) {
-						   return Finish();
-					   }
-					   if (status != 200) {
-						   return Fail(StatusError(status));
-					   }
-					   j->urls = Field(reply, "urls");
-					   RestoreDownloadNext();
-				   });
+			RestoreDownloadNext();
 		});
 }
 
+// One file at a time, fetching its URL right before the download (URLs expire after 15 min).
 void UI::RestoreDownloadNext()
 {
 	auto j = job;
@@ -319,41 +296,62 @@ void UI::RestoreDownloadNext()
 		return RestoreStage();
 	}
 
-	const MediaEntry &m = j->media[j->pending[j->next]];
-	const json &url = Field(j->urls, m.sha256.c_str());
-	if (!url.is_string()) {
-		return Fail(QTStr("SSXCloud.Error.Download").arg("no download URL"));
-	}
-
 	const QString label = QTStr("SSXCloud.Progress.Downloading").arg(j->next + 1).arg(j->pending.size());
 	SetProgress(label, j->doneBytes, j->totalBytes);
-	client.DownloadFile(
-		QUrl::fromEncoded(QByteArray::fromStdString(url.get<std::string>())), m.file,
-		[this, j, label](qint64 done, qint64) {
-			if (j == job) {
-				SetProgress(label, j->doneBytes + done, j->totalBytes);
-			}
-		},
-		[this, j](bool ok, QString err) {
-			if (j != job) {
-				return;
-			}
-			if (j->cancelled) {
-				return Finish();
-			}
-			if (!ok) {
-				return Fail(QTStr("SSXCloud.Error.Download").arg(err));
-			}
-			j->doneBytes += j->media[j->pending[j->next]].size;
-			j->next++;
-			RestoreDownloadNext();
-		});
+
+	const json shas = json::array({j->media[j->pending[j->next]].sha256});
+	client.Post("/media/download-urls", {{"sha256s", shas}}, [this, j, label](int status, json reply) {
+		if (j != job) {
+			return;
+		}
+		if (j->cancelled) {
+			return Finish();
+		}
+		if (status != 200) {
+			return Fail(StatusError(status));
+		}
+		const MediaEntry &m = j->media[j->pending[j->next]];
+		const json &url = Field(Field(reply, "urls"), m.sha256.c_str());
+		if (!url.is_string()) {
+			return Fail(QTStr("SSXCloud.Error.Download").arg("no download URL"));
+		}
+		client.DownloadFile(
+			QUrl::fromEncoded(QByteArray::fromStdString(url.get<std::string>())), m.file,
+			[this, j, label](qint64 done, qint64) {
+				if (j == job) {
+					SetProgress(label, j->doneBytes + done, j->totalBytes);
+				}
+			},
+			[this, j](bool ok, QString err) {
+				if (j != job) {
+					return;
+				}
+				if (j->cancelled) {
+					return Finish();
+				}
+				if (!ok) {
+					return Fail(QTStr("SSXCloud.Error.Download").arg(err));
+				}
+				j->doneBytes += j->media[j->pending[j->next]].size;
+				j->next++;
+				RestoreDownloadNext();
+			});
+	});
 }
 
 void UI::RestoreStage()
 {
 	auto j = job;
 	const fs::path appDir = AppConfigDir();
+	// After the last API call: a refresh may have rotated the tokens since the restore started.
+	j->ssxSection.clear();
+	// shortcut: copies the token keys Client stores; extend if Client ever stores more.
+	for (const char *key : {"Access", "Refresh", "AccessExpires"}) {
+		const char *v = config_get_string(App()->GetUserConfig(), "SSXCloud", key);
+		if (v && *v) {
+			j->ssxSection += std::string(key) + "=" + v + "\n";
+		}
+	}
 	SetProgress(QTStr("SSXCloud.Progress.Preparing"), 0, 0);
 	RunInWorker(
 		[j, appDir]() {
@@ -430,7 +428,7 @@ void UI::RestoreStage()
 			config_save_safe(App()->GetUserConfig(), "tmp", nullptr);
 			Finish();
 			OBSMessageBox::information(main, QTStr("SSXCloud.Title"), QTStr("SSXCloud.RestartNow"));
-			restart = true;
+			restart = true; // a declined close prompt resets this, but READY stays and applies on next launch
 			main->close();
 		});
 }

@@ -66,7 +66,6 @@ private:
 	void BackupCollect();
 	void BackupCheck();
 	void BackupUploadNext();
-	void BackupCommit();
 	void BackupPut();
 
 	// CloudSyncRestore.cpp
@@ -92,7 +91,6 @@ struct UI::Job {
 
 	std::vector<MediaEntry> media;
 	std::vector<size_t> pending; // indexes into media still to upload / download
-	nlohmann::json urls;
 	size_t next = 0;
 	qint64 doneBytes = 0;
 	qint64 totalBytes = 0;
@@ -101,7 +99,8 @@ struct UI::Job {
 	std::filesystem::path appConfigDir, profilesDir, scenesDir, userIni;
 	std::string bundle; // base64 of {"files":{relPath: base64 content}}
 	size_t configFiles = 0;
-	std::vector<std::string> skipped;
+	std::vector<std::string> skipped;  // unreadable files
+	std::vector<std::string> notFound; // referenced by scenes but missing on disk
 
 	// Restore
 	std::map<std::string, std::string> bundleFiles; // relPath -> content

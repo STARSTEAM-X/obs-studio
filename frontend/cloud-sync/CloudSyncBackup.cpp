@@ -142,6 +142,11 @@ void UI::BackupCollect()
 								mediaPaths.push_back(U8(p));
 							}
 						}
+						for (const auto &m : FindMissingMediaPaths(scene)) {
+							if (seen.insert(m).second) {
+								j->notFound.push_back(m);
+							}
+						}
 					}
 				}
 				bundleFiles[f.relPath] = Base64(content);
@@ -242,82 +247,75 @@ void UI::BackupCheck()
 				   return BackupPut();
 			   }
 
-			   PostChunks("/media/upload-urls", "files",
-				      std::make_shared<json>(FilesOf(j->media, j->pending)), 0,
-				      std::make_shared<json>(json::object()), [this, j](int st, json urls) {
-					      if (j != job) {
-						      return;
-					      }
-					      if (j->cancelled) {
-						      return Finish();
-					      }
-					      if (st != 200) {
-						      return Fail(StatusError(st));
-					      }
-					      j->urls = Field(urls, "urls");
-					      BackupUploadNext();
-				      });
+			   BackupUploadNext();
 		   });
 }
 
+// One file at a time: fetch its URL right before uploading (URLs expire after 15 min) and commit it right after,
+// so a slow backup keeps its progress and a retry skips everything already committed.
 void UI::BackupUploadNext()
 {
 	auto j = job;
 	if (j->next >= j->pending.size()) {
-		return BackupCommit();
-	}
-
-	const MediaEntry &m = j->media[j->pending[j->next]];
-	if (!j->urls.is_object() || !j->urls.contains(m.sha256) || !j->urls[m.sha256].is_string()) {
-		return Fail(QTStr("SSXCloud.Error.Upload").arg(QString::fromStdString(U8(m.file)), "no upload URL"));
+		return BackupPut();
 	}
 
 	const QString label = QTStr("SSXCloud.Progress.Uploading").arg(j->next + 1).arg(j->pending.size());
 	SetProgress(label, j->doneBytes, j->totalBytes);
 
-	const QUrl url = QUrl::fromEncoded(QByteArray::fromStdString(j->urls[m.sha256].get<std::string>()));
-	client.UploadFile(
-		url, m.file,
-		[this, j, label](qint64 done, qint64) {
-			if (j == job) {
-				SetProgress(label, j->doneBytes + done, j->totalBytes);
-			}
-		},
-		[this, j](bool ok, QString err) {
-			if (j != job) {
-				return;
-			}
-			if (j->cancelled) {
-				return Finish();
-			}
-			const MediaEntry &cur = j->media[j->pending[j->next]];
-			if (!ok) {
-				return Fail(
-					QTStr("SSXCloud.Error.Upload").arg(QString::fromStdString(U8(cur.file)), err));
-			}
-			j->doneBytes += cur.size;
-			j->next++;
-			BackupUploadNext();
-		});
-}
+	const json files = FilesOf(j->media, {j->pending[j->next]});
+	client.Post("/media/upload-urls", {{"files", files}}, [this, j, label, files](int status, json reply) {
+		if (j != job) {
+			return;
+		}
+		if (j->cancelled) {
+			return Finish();
+		}
+		if (status != 200) {
+			return Fail(StatusError(status));
+		}
+		const MediaEntry &cur = j->media[j->pending[j->next]];
+		const json &url = Field(Field(reply, "urls"), cur.sha256.c_str());
+		if (!url.is_string()) {
+			return Fail(QTStr("SSXCloud.Error.Upload")
+					    .arg(QString::fromStdString(U8(cur.file)), "no upload URL"));
+		}
 
-void UI::BackupCommit()
-{
-	auto j = job;
-	SetProgress(QTStr("SSXCloud.Progress.Saving"), 0, 0);
-	PostChunks("/media/commit", "files", std::make_shared<json>(FilesOf(j->media, j->pending)), 0,
-		   std::make_shared<json>(json::object()), [this, j](int status, json) {
-			   if (j != job) {
-				   return;
-			   }
-			   if (j->cancelled) {
-				   return Finish();
-			   }
-			   if (status != 200) {
-				   return Fail(StatusError(status));
-			   }
-			   BackupPut();
-		   });
+		client.UploadFile(
+			QUrl::fromEncoded(QByteArray::fromStdString(url.get<std::string>())), cur.file,
+			[this, j, label](qint64 done, qint64) {
+				if (j == job) {
+					SetProgress(label, j->doneBytes + done, j->totalBytes);
+				}
+			},
+			[this, j, files](bool ok, QString err) {
+				if (j != job) {
+					return;
+				}
+				if (j->cancelled) {
+					return Finish();
+				}
+				const MediaEntry &up = j->media[j->pending[j->next]];
+				if (!ok) {
+					return Fail(QTStr("SSXCloud.Error.Upload")
+							    .arg(QString::fromStdString(U8(up.file)), err));
+				}
+				client.Post("/media/commit", {{"files", files}}, [this, j](int st, json) {
+					if (j != job) {
+						return;
+					}
+					if (j->cancelled) {
+						return Finish();
+					}
+					if (st != 200) {
+						return Fail(StatusError(st));
+					}
+					j->doneBytes += j->media[j->pending[j->next]].size;
+					j->next++;
+					BackupUploadNext();
+				});
+			});
+	});
 }
 
 void UI::BackupPut()
@@ -351,15 +349,21 @@ void UI::BackupPut()
 				      .arg(j->media.size())
 				      .arg(j->pending.size())
 				      .arg(QLocale().formattedDataSize(j->totalBytes));
-		if (!j->skipped.empty()) {
+		auto list = [](const std::vector<std::string> &v) {
 			QStringList lines;
-			for (size_t i = 0; i < j->skipped.size() && i < 20; i++) {
-				lines << QString::fromStdString(j->skipped[i]);
+			for (size_t i = 0; i < v.size() && i < 20; i++) {
+				lines << QString::fromStdString(v[i]);
 			}
-			if (j->skipped.size() > 20) {
-				lines << QTStr("SSXCloud.AndMore").arg(j->skipped.size() - 20);
+			if (v.size() > 20) {
+				lines << QTStr("SSXCloud.AndMore").arg(v.size() - 20);
 			}
-			msg += "\n\n" + QTStr("SSXCloud.BackupSkipped").arg(lines.join("\n"));
+			return lines.join("\n");
+		};
+		if (!j->notFound.empty()) {
+			msg += "\n\n" + QTStr("SSXCloud.BackupNotFound").arg(list(j->notFound));
+		}
+		if (!j->skipped.empty()) {
+			msg += "\n\n" + QTStr("SSXCloud.BackupSkipped").arg(list(j->skipped));
 		}
 		Finish();
 		RefreshMe();

@@ -96,6 +96,31 @@ static void SkipsMissingFiles()
 	CHECK(FindMediaPaths(sc).empty());
 }
 
+static void FindsMissingMediaPaths()
+{
+	Touch(root / "here.png");
+	const std::string gone = U8(root / "gone.png");
+	json sc = {{"sources",
+		    {{{"settings",
+		       {{"file", gone},
+			{"same", gone},
+			{"ok", U8(root / "here.png")},
+			{"dir", U8(root)},
+			{"url", "http://example.com/x.png"},
+			{"d", "data:image/png;base64,AAAA"},
+			{"rel", "missing-rel.png"},
+			{"text", "hello"}}},
+		      {"filters", {{{"settings", {{"lut", U8(root / "gone.cube")}}}}}}}}},
+		   {"transitions", {{{"settings", {{"path", U8(root / "gone.webm")}}}}}}};
+	auto r = FindMissingMediaPaths(sc);
+	std::sort(r.begin(), r.end());
+	std::vector<std::string> want = {gone, U8(root / "gone.cube"), U8(root / "gone.webm")};
+	std::sort(want.begin(), want.end());
+	CHECK(r == want);
+	json outside = {{"sources", {{{"name", gone}, {"settings", json::object()}}}}};
+	CHECK(FindMissingMediaPaths(outside).empty());
+}
+
 static void SkipsUrlsAndRelative()
 {
 	Touch(root / "rel.png");
@@ -304,6 +329,7 @@ int main()
 	FindsFilterPaths();
 	FindsUnicodePaths();
 	SkipsMissingFiles();
+	FindsMissingMediaPaths();
 	SkipsUrlsAndRelative();
 	DeduplicatesAndIgnoresOutsideSettings();
 	RewritesAllReferences();
