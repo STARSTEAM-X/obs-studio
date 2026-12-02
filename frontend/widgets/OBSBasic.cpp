@@ -49,6 +49,9 @@
 #include <widgets/OBSProjector.hpp>
 
 #include <OBSStudioAPI.hpp>
+#ifdef SSX_CLOUD_ENABLED
+#include <cloud-sync/CloudSyncUI.hpp>
+#endif
 #ifdef BROWSER_AVAILABLE
 #include <browser-panel.hpp>
 #endif
@@ -1238,6 +1241,9 @@ void OBSBasic::OBSInit()
 	}
 
 	UpdatePreviewProgramIndicators();
+#ifdef SSX_CLOUD_ENABLED
+	new SsxCloud::UI(this, ui->menuTools); // child of the main window
+#endif
 	OnFirstLoad();
 
 	if (!hideWindowOnStart) {

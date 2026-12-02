@@ -1,0 +1,127 @@
+#pragma once
+
+#include "CloudSyncClient.hpp"
+
+#include <QObject>
+#include <QPointer>
+#include <QString>
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+class OBSBasic;
+class QAction;
+class QMenu;
+class QProgressDialog;
+
+namespace SsxCloud {
+
+// Tools -> SSX Cloud menu plus the Backup / Restore flows. Owned by (a child of) the main window.
+class UI : public QObject {
+	Q_OBJECT
+
+public:
+	UI(OBSBasic *main, QMenu *toolsMenu);
+	~UI() override;
+
+private:
+	struct Job; // one running Backup or Restore
+
+	OBSBasic *main;
+	Client client;
+	QMenu *menu;
+	QAction *signInAction;
+	QAction *backupAction;
+	QAction *restoreAction;
+	QAction *infoAction;
+	QString discordName;
+	bool meLoading = false;
+	std::shared_ptr<Job> job;
+	std::thread worker;
+
+	void UpdateMenu();
+	void RefreshMe();
+	void ApplyMe(const nlohmann::json &me);
+	void ReportAfterRestore();
+
+	// Shared plumbing for the flows (CloudSyncUI.cpp).
+	std::shared_ptr<Job> StartJob(const QString &label);
+	void SetProgress(const QString &label, qint64 done, qint64 total);
+	void Fail(const QString &message);
+	void Finish();
+	void RunInWorker(std::function<void()> work, std::function<void()> done);
+	void PostChunks(const QString &path, const std::string &key, std::shared_ptr<nlohmann::json> items,
+			size_t offset, std::shared_ptr<nlohmann::json> merged, Client::JsonCb cb);
+	void GetMe(std::function<void(const nlohmann::json &me)> cb);
+
+	// CloudSyncBackup.cpp
+	void StartBackup();
+	void BackupCollect();
+	void BackupCheck();
+	void BackupUploadNext();
+	void BackupCommit();
+	void BackupPut();
+
+	// CloudSyncRestore.cpp
+	void StartRestore();
+	void RestoreFetch(int slot);
+	void RestoreCheckCache();
+	void RestoreDownloadNext();
+	void RestoreStage();
+};
+
+struct MediaEntry {
+	std::string sha256;
+	int64_t size = 0;
+	std::string ext; // without dot, may be empty
+	std::vector<std::string> originalPaths;
+	std::filesystem::path file; // backup: a local copy to upload; restore: cache destination
+};
+
+struct UI::Job {
+	std::atomic<bool> cancelled{false};
+	QPointer<QProgressDialog> progress;
+	QString error; // set by a worker, read after it finishes
+
+	std::vector<MediaEntry> media;
+	std::vector<size_t> pending; // indexes into media still to upload / download
+	nlohmann::json urls;
+	size_t next = 0;
+	qint64 doneBytes = 0;
+	qint64 totalBytes = 0;
+
+	// Backup
+	std::filesystem::path appConfigDir, profilesDir, scenesDir, userIni;
+	std::string bundle; // base64 of {"files":{relPath: base64 content}}
+	size_t configFiles = 0;
+	std::vector<std::string> skipped;
+
+	// Restore
+	std::map<std::string, std::string> bundleFiles; // relPath -> content
+	std::string ssxSection;                         // this machine's [SSXCloud] lines, for the staged user.ini
+};
+
+// Helpers shared between the UI source files.
+// o[key], or null when o is not an object or lacks key (server replies are not trusted to be well-formed).
+inline const nlohmann::json &Field(const nlohmann::json &o, const char *key)
+{
+	static const nlohmann::json null;
+	if (!o.is_object()) {
+		return null;
+	}
+	auto it = o.find(key);
+	return it == o.end() ? null : *it;
+}
+std::filesystem::path AppConfigDir();
+QString StatusError(int status);
+QString FormatDate(const nlohmann::json &isoString);
+QString FormatMachine(const nlohmann::json &machineName);
+
+} // namespace SsxCloud

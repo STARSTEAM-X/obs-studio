@@ -27,6 +27,9 @@
 #include <utility/models/branches.hpp>
 #endif
 #include <widgets/OBSBasic.hpp>
+#ifdef SSX_CLOUD_ENABLED
+#include <cloud-sync/CloudSyncCore.hpp>
+#endif
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include <obs-nix-platform.h>
@@ -1132,6 +1135,18 @@ void OBSApp::AppInit()
 	if (!MakeUserDirs()) {
 		throw "Failed to create required user directories";
 	}
+#ifdef SSX_CLOUD_ENABLED
+	// Before any config is loaded, so OBS's save-on-exit cannot overwrite restored files.
+	try {
+		char configDir[512];
+		std::string error;
+		if (GetAppConfigPath(configDir, sizeof(configDir), "obs-studio") > 0 &&
+		    !SsxCloud::ApplyStagedRestore(std::filesystem::u8path(configDir), error))
+			blog(LOG_ERROR, "[SSX Cloud] Could not apply staged restore: %s", error.c_str());
+	} catch (const std::exception &e) {
+		blog(LOG_ERROR, "[SSX Cloud] Could not apply staged restore: %s", e.what());
+	}
+#endif
 	if (!InitGlobalConfig()) {
 		throw "Failed to initialize global config";
 	}

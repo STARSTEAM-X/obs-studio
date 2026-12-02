@@ -8,6 +8,10 @@ if(SSX_CLOUD_URL)
       cloud-sync/CloudSyncClient.hpp
       cloud-sync/CloudSyncCore.cpp
       cloud-sync/CloudSyncCore.hpp
+      cloud-sync/CloudSyncBackup.cpp
+      cloud-sync/CloudSyncRestore.cpp
+      cloud-sync/CloudSyncUI.cpp
+      cloud-sync/CloudSyncUI.hpp
   )
   target_compile_definitions(obs-studio PRIVATE SSX_CLOUD_URL="${SSX_CLOUD_URL}")
   target_link_libraries(obs-studio PRIVATE nlohmann_json::nlohmann_json)
