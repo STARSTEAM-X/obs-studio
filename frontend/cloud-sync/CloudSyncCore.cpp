@@ -55,6 +55,16 @@ template<typename Json, typename Fn> void ForEachSettingsString(Json &root, Fn &
 	};
 	if (!root.is_object())
 		return;
+	auto trans = root.find("transitions"); // stinger: settings.path / track_matte_path
+	if (trans != root.end() && trans->is_array()) {
+		for (auto &t : *trans) {
+			if (!t.is_object())
+				continue;
+			auto ts = t.find("settings");
+			if (ts != t.end())
+				walk(walk, *ts);
+		}
+	}
 	auto src = root.find("sources");
 	if (src == root.end() || !src->is_array())
 		return;
@@ -79,7 +89,8 @@ template<typename Json, typename Fn> void ForEachSettingsString(Json &root, Fn &
 
 bool IsSectionHeader(const std::string &line, std::string *name = nullptr)
 {
-	size_t b = line.find_first_not_of(" \t");
+	size_t b = line.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; // UTF-8 BOM on first line
+	b = line.find_first_not_of(" \t", b);
 	if (b == std::string::npos || line[b] != '[')
 		return false;
 	size_t e = line.find(']', b);
@@ -230,13 +241,30 @@ bool ApplyStagedRestore(const fs::path &appConfigDir, std::string &error)
 	if (!fs::exists(staging / "READY", ec))
 		return true;
 
-	const fs::path safety = appConfigDir / "ssx-cloud-previous" / LocalTimestamp();
+	// An incomplete staging tree must never displace a working config.
+	if (!fs::is_directory(staging / "basic", ec) || !fs::is_regular_file(staging / "global.ini", ec)) {
+		error = "staged restore is incomplete (missing basic/ or global.ini)";
+		return false;
+	}
+
+	const fs::path prevRoot = appConfigDir / "ssx-cloud-previous";
+	const std::string stamp = LocalTimestamp();
+	fs::path safety = prevRoot / stamp;
+	for (int i = 1; fs::exists(safety, ec); ++i)
+		safety = prevRoot / (stamp + "-" + std::to_string(i));
+
 	std::vector<std::string> movedOld;    // items now in safety
 	std::vector<std::string> movedStaged; // items now in appConfigDir, from staging
+	bool keptBrowser = false;             // live plugin_config/obs-browser carried over
+
+	const fs::path liveBrowser = appConfigDir / "plugin_config" / "obs-browser";
+	const fs::path safetyBrowser = safety / "plugin_config" / "obs-browser";
 
 	auto fail = [&](const std::string &msg) {
 		std::error_code e;
-		// Undo in reverse: staged items back to staging, then old items back in place.
+		// Undo in reverse order.
+		if (keptBrowser)
+			fs::rename(liveBrowser, safetyBrowser, e);
 		for (const auto &n : movedStaged)
 			fs::rename(appConfigDir / n, staging / n, e);
 		for (const auto &n : movedOld)
@@ -266,7 +294,20 @@ bool ApplyStagedRestore(const fs::path &appConfigDir, std::string &error)
 		movedStaged.push_back(n);
 	}
 
-	fs::remove_all(staging, ec); // best effort; restore already succeeded
+	// obs-browser data is never backed up; keep the local copy (browser dock logins).
+	if (fs::is_directory(safetyBrowser, ec) && !fs::exists(liveBrowser, ec)) {
+		fs::create_directories(liveBrowser.parent_path(), ec);
+		fs::rename(safetyBrowser, liveBrowser, ec);
+		if (ec)
+			return fail("cannot keep obs-browser data: " + ec.message());
+		keptBrowser = true;
+	}
+
+	// Drop the marker first so a half-deleted staging dir can never be re-applied.
+	fs::remove(staging / "READY", ec);
+	if (fs::exists(staging / "READY", ec))
+		return true; // applied; incomplete-staging guard above blocks any re-run
+	fs::remove_all(staging, ec); // best effort
 	return true;
 }
 

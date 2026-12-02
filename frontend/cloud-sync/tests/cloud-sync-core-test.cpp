@@ -213,6 +213,79 @@ static void ApplyStagedRestoreNoopWithoutReadyMarker()
 	CHECK(!fs::exists(cfg / "ssx-cloud-previous"));
 }
 
+static void FindsAndRewritesStingerTransitionPaths()
+{
+	fs::path v = root / "stinger.webm", m = root / "matte.webm";
+	Touch(v);
+	Touch(m);
+	json sc = {{"sources", json::array()},
+		   {"transitions",
+		    {{{"id", "obs_stinger_transition"}, {"settings", {{"path", U8(v)}, {"track_matte_path", U8(m)}}}}}}};
+	auto r = FindMediaPaths(sc);
+	CHECK(r.size() == 2 && Has(r, v) && Has(r, m));
+	CHECK(RewriteMediaPaths(sc, {{U8(v), "D:/s.webm"}}) == 1);
+	CHECK(sc["transitions"][0]["settings"]["path"] == "D:/s.webm");
+}
+
+static void StripIniHandlesUtf8Bom()
+{
+	std::string ini = "\xEF\xBB\xBF[SSXCloud]\r\ntoken=abc\r\n[B]\r\ny=2\r\n";
+	CHECK(StripIniSection(ini, "SSXCloud") == "[B]\r\ny=2\r\n");
+	std::string ini2 = "\xEF\xBB\xBF[Basic]\nuserScenesLocation=x\nkeep=1\n";
+	CHECK(StripIniKeys(ini2, "Basic", {"userScenesLocation"}) == "\xEF\xBB\xBF[Basic]\nkeep=1\n");
+}
+
+static void ApplyStagedRestoreRefusesIncompleteStaging()
+{
+	fs::path cfg = root / "incomplete";
+	Touch(cfg / "global.ini", "old");
+	Touch(cfg / "basic/scenes/old.json", "o");
+	Touch(cfg / "ssx-cloud-staging/READY", "");
+	std::string err;
+	CHECK(!ApplyStagedRestore(cfg, err));
+	CHECK(!err.empty());
+	CHECK(Read(cfg / "global.ini") == "old");
+	CHECK(fs::exists(cfg / "basic/scenes/old.json"));
+	CHECK(!fs::exists(cfg / "ssx-cloud-previous"));
+}
+
+static void ApplyStagedRestoreKeepsLocalBrowserData()
+{
+	fs::path cfg = root / "browser";
+	Touch(cfg / "global.ini", "old");
+	Touch(cfg / "plugin_config/obs-browser/login", "secret");
+	Touch(cfg / "plugin_config/other/a.json", "o");
+	Touch(cfg / "ssx-cloud-staging/global.ini", "new");
+	Touch(cfg / "ssx-cloud-staging/basic/scenes/n.json", "n");
+	Touch(cfg / "ssx-cloud-staging/plugin_config/foo/b.json", "f");
+	Touch(cfg / "ssx-cloud-staging/READY", "");
+	std::string err;
+	CHECK(ApplyStagedRestore(cfg, err));
+	CHECK(Read(cfg / "plugin_config/obs-browser/login") == "secret");
+	CHECK(fs::exists(cfg / "plugin_config/foo/b.json"));
+	CHECK(!fs::exists(cfg / "plugin_config/other/a.json"));
+	CHECK(!fs::exists(cfg / "ssx-cloud-staging"));
+}
+
+static void ApplyStagedRestoreSafetyFolderCollision()
+{
+	fs::path cfg = root / "collide";
+	for (int i = 0; i < 2; ++i) {
+		Touch(cfg / "global.ini", "old" + std::to_string(i));
+		Touch(cfg / "ssx-cloud-staging/global.ini", "new");
+		Touch(cfg / "ssx-cloud-staging/basic/x.json", "n");
+		Touch(cfg / "ssx-cloud-staging/READY", "");
+		std::string err;
+		CHECK(ApplyStagedRestore(cfg, err));
+	}
+	int n = 0;
+	for (auto &d : fs::directory_iterator(cfg / "ssx-cloud-previous")) {
+		(void)d;
+		++n;
+	}
+	CHECK(n == 2);
+}
+
 static void Sha256OfKnownContent()
 {
 	Touch(root / "abc.txt", "abc");
@@ -239,6 +312,11 @@ int main()
 	StripIniKeysOnlyInSection();
 	ApplyStagedRestoreMovesOldToPreviousAndStagedIntoPlace();
 	ApplyStagedRestoreNoopWithoutReadyMarker();
+	FindsAndRewritesStingerTransitionPaths();
+	StripIniHandlesUtf8Bom();
+	ApplyStagedRestoreRefusesIncompleteStaging();
+	ApplyStagedRestoreKeepsLocalBrowserData();
+	ApplyStagedRestoreSafetyFolderCollision();
 	Sha256OfKnownContent();
 
 	std::error_code ec;
