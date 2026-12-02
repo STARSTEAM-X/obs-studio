@@ -31,6 +31,9 @@ public:
 	UI(OBSBasic *main, QMenu *toolsMenu);
 	~UI() override;
 
+	// Starts the auto-backup on close and returns true if the close should wait for it.
+	bool BackupBeforeClose();
+
 private:
 	struct Job; // one running Backup or Restore
 
@@ -40,9 +43,12 @@ private:
 	QAction *signInAction;
 	QAction *backupAction;
 	QAction *restoreAction;
+	QAction *autoBackupAction;
 	QAction *infoAction;
 	QString discordName;
 	bool meLoading = false;
+	bool closing = false;          // the running backup was started by closing OBS
+	bool closeBackupTried = false; // one auto-backup per close; the next close goes through
 	std::shared_ptr<Job> job;
 	std::thread worker;
 
@@ -99,6 +105,9 @@ struct UI::Job {
 	std::filesystem::path appConfigDir, profilesDir, scenesDir, userIni;
 	std::string bundle; // base64 of {"files":{relPath: base64 content}}
 	size_t configFiles = 0;
+	std::string bundleSha;     // hex SHA-256 of bundle
+	std::string lastBundleSha; // auto-backup only: bundle of the last backup, to skip unchanged ones
+	bool unchanged = false;
 	std::vector<std::string> skipped;  // unreadable files
 	std::vector<std::string> notFound; // referenced by scenes but missing on disk
 

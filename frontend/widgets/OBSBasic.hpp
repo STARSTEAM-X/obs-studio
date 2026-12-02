@@ -74,6 +74,10 @@ enum class LogFileType;
 enum class ItemPasteType { Invalid, Reference, Duplicate, Both };
 } // namespace OBS
 
+namespace SsxCloud {
+class UI;
+}
+
 #define SIMPLE_ENCODER_X264 "x264"
 #define SIMPLE_ENCODER_X264_LOWCPU "x264_lowcpu"
 #define SIMPLE_ENCODER_QSV "qsv"
@@ -249,6 +253,7 @@ private:
 	bool isClosing_ = false;
 	bool isClosePromptOpen_ = false;
 	bool handledShutdown = false;
+	SsxCloud::UI *cloudSync = nullptr; // child of this window; set only when SSX Cloud is built in
 
 	// TODO: Remove, orphaned variable
 	bool copyVisible = true;

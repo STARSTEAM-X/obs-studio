@@ -6,6 +6,7 @@
 
 #include <qt-wrappers.hpp>
 
+#include <QCryptographicHash>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
@@ -108,6 +109,10 @@ void UI::BackupCollect()
 {
 	auto j = job;
 	SetProgress(QTStr("SSXCloud.Progress.Hashing"), 0, 0);
+	if (closing) {
+		const char *last = config_get_string(App()->GetUserConfig(), "SSXCloud", "LastBundleSha");
+		j->lastBundleSha = last ? last : "";
+	}
 
 	RunInWorker(
 		[this, j]() {
@@ -153,6 +158,15 @@ void UI::BackupCollect()
 			}
 			j->configFiles = bundleFiles.size();
 			j->bundle = Base64(json{{"files", bundleFiles}}.dump());
+			j->bundleSha = QCryptographicHash::hash(QByteArray::fromStdString(j->bundle),
+								QCryptographicHash::Sha256)
+					       .toHex()
+					       .toStdString();
+			// shortcut: a media file edited in place under the same path is not noticed here; a manual backup still catches it
+			if (!j->lastBundleSha.empty() && j->bundleSha == j->lastBundleSha) {
+				j->unchanged = true;
+				return;
+			}
 
 			std::map<std::string, size_t> bySha;
 			for (size_t i = 0; i < mediaPaths.size(); i++) {
@@ -200,6 +214,9 @@ void UI::BackupCollect()
 			}
 			if (!j->error.isEmpty()) {
 				return Fail(j->error);
+			}
+			if (j->unchanged) {
+				return Finish();
 			}
 			BackupCheck();
 		});
@@ -342,6 +359,11 @@ void UI::BackupPut()
 		}
 		if (status != 200) {
 			return Fail(StatusError(status));
+		}
+		config_set_string(App()->GetUserConfig(), "SSXCloud", "LastBundleSha", j->bundleSha.c_str());
+		config_save_safe(App()->GetUserConfig(), "tmp", nullptr);
+		if (closing) {
+			return Finish(); // quiet on success; Finish() closes OBS
 		}
 
 		QString msg = QTStr("SSXCloud.BackupDone")

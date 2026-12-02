@@ -125,6 +125,14 @@ UI::UI(OBSBasic *main_, QMenu *toolsMenu) : QObject(main_), main(main_)
 	menu->addSeparator();
 	backupAction = menu->addAction(QTStr("SSXCloud.Backup"), this, &UI::StartBackup);
 	restoreAction = menu->addAction(QTStr("SSXCloud.Restore"), this, &UI::StartRestore);
+	config_set_default_bool(App()->GetUserConfig(), "SSXCloud", "AutoBackup", true);
+	autoBackupAction = menu->addAction(QTStr("SSXCloud.AutoBackup"));
+	autoBackupAction->setCheckable(true);
+	autoBackupAction->setChecked(config_get_bool(App()->GetUserConfig(), "SSXCloud", "AutoBackup"));
+	connect(autoBackupAction, &QAction::toggled, this, [](bool on) {
+		config_set_bool(App()->GetUserConfig(), "SSXCloud", "AutoBackup", on);
+		config_save_safe(App()->GetUserConfig(), "tmp", nullptr);
+	});
 	menu->addSeparator();
 	infoAction = menu->addAction(QString());
 	infoAction->setEnabled(false);
@@ -167,6 +175,19 @@ UI::~UI()
 	if (worker.joinable()) {
 		worker.join();
 	}
+}
+
+bool UI::BackupBeforeClose()
+{
+	if (closeBackupTried || job || !client.IsSignedIn() ||
+	    !config_get_bool(App()->GetUserConfig(), "SSXCloud", "AutoBackup")) {
+		return false;
+	}
+	closeBackupTried = true;
+	closing = true;
+	StartBackup();
+	closing = job != nullptr;
+	return closing;
 }
 
 void UI::UpdateMenu()
@@ -290,11 +311,19 @@ void UI::Finish()
 		j->progress->deleteLater();
 	}
 	UpdateMenu();
+	if (closing) {
+		closing = false;
+		QTimer::singleShot(0, main, [m = main]() { m->close(); });
+	}
 }
 
 void UI::Fail(const QString &message)
 {
 	const bool silent = !job || job->cancelled;
+	if (!silent && closing) { // show it before Finish() closes OBS
+		OBSMessageBox::warning(main, QTStr("SSXCloud.Title"), QTStr("SSXCloud.AutoBackupFailed").arg(message));
+		return Finish();
+	}
 	Finish();
 	if (!silent) {
 		OBSMessageBox::warning(main, QTStr("SSXCloud.Title"), message);

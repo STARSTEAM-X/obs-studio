@@ -1242,7 +1242,7 @@ void OBSBasic::OBSInit()
 
 	UpdatePreviewProgramIndicators();
 #ifdef SSX_CLOUD_ENABLED
-	new SsxCloud::UI(this, ui->menuTools); // child of the main window
+	cloudSync = new SsxCloud::UI(this, ui->menuTools); // child of the main window
 #endif
 	OnFirstLoad();
 
@@ -1611,6 +1611,14 @@ void OBSBasic::closeEvent(QCloseEvent *event)
 
 		return;
 	}
+
+#ifdef SSX_CLOUD_ENABLED
+	// Not on restart: a Restore restarts OBS and must not back up the config it is replacing.
+	if (!restart && cloudSync && cloudSync->BackupBeforeClose()) {
+		event->ignore(); // the backup closes the window again when it finishes
+		return;
+	}
+#endif
 
 	QWidget::closeEvent(event);
 	if (!event->isAccepted()) {
