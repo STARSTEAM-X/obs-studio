@@ -62,8 +62,8 @@ void AuthListener::NewConnection()
 			QString redirect = QString::fromLatin1(buffer);
 			blog(LOG_DEBUG, "redirect: %s", QT_TO_UTF8(redirect));
 
-			QRegularExpression re_state("(&|\\?)state=(?<state>[^&]+)");
-			QRegularExpression re_code("(&|\\?)code=(?<code>[^&]+)");
+			QRegularExpression re_state("(&|\\?)state=(?<state>[^&\\s]+)");
+			QRegularExpression re_code("(&|\\?)code=(?<code>[^&\\s]+)");
 
 			QRegularExpressionMatch match = re_state.match(redirect);
 
